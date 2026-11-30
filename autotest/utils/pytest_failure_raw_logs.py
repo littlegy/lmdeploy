@@ -37,6 +37,7 @@ RAW_LOG_CATEGORY_PROTOCOL_HTTP = 'protocol_http'
 RAW_LOG_FAILED_BUNDLE_DIR = 'raw_failed'
 
 _RAW_LOG_USER_PROP = 'autotest_raw_log_path'
+_RAW_LOG_USER_PROP_PREFIX = f'{_RAW_LOG_USER_PROP}:'
 
 _restful_raw_log: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     'restful_raw_log',
@@ -83,18 +84,25 @@ def reset_restful_raw_log(token) -> None:
     _restful_raw_log.reset(token)
 
 
+def _raw_log_user_property_key(path: str) -> str:
+    category = _scratch_category_from_path(path)
+    return f'{_RAW_LOG_USER_PROP_PREFIX}{category}'
+
+
 def register_raw_log(request: pytest.FixtureRequest, path: str | None) -> None:
     """Register an on-disk raw log for this test node (tool_calls SSE, etc.)."""
     if not path:
         return
     node = request.node
-    # Reruns create a new scratch file each attempt; keep only the latest path.
+    prop_key = _raw_log_user_property_key(path)
+    legacy_key = _RAW_LOG_USER_PROP
+    # Reruns create a new scratch file each attempt; keep only the latest path per category.
     node.user_properties[:] = [
         (key, value)
         for key, value in node.user_properties
-        if key != _RAW_LOG_USER_PROP
+        if key not in (prop_key, legacy_key)
     ]
-    node.user_properties.append((_RAW_LOG_USER_PROP, path))
+    node.user_properties.append((prop_key, path))
 
 
 def _safe_nodeid(nodeid: str) -> str:
@@ -155,7 +163,9 @@ def _collect_raw_paths(item: pytest.Item) -> list[str]:
     """Latest scratch file per category (protocol_http vs tool_calls, etc.)."""
     newest_by_cat: dict[str, str] = {}
     for key, value in item.user_properties:
-        if key != _RAW_LOG_USER_PROP or not value:
+        if not value:
+            continue
+        if not (key == _RAW_LOG_USER_PROP or key.startswith(_RAW_LOG_USER_PROP_PREFIX)):
             continue
         path = str(value)
         if not os.path.isfile(path):
@@ -175,9 +185,19 @@ def _read_scratch_file(path: str) -> str:
         return f'(could not read {path}: {exc})\n'
 
 
+def _effective_reruns(item: pytest.Item) -> int:
+    """Per-test rerun budget (``@pytest.mark.flaky`` overrides CLI ``--reruns``)."""
+    flaky = item.get_closest_marker('flaky')
+    if flaky is not None:
+        reruns = flaky.kwargs.get('reruns')
+        if reruns is not None:
+            return int(reruns)
+    return int(getattr(item.config.option, 'reruns', 0) or 0)
+
+
 def _is_final_failed_attempt(item: pytest.Item) -> bool:
-    """Skip raw collect on intermediate ``pytest-rerunfailures`` attempts."""
-    reruns = int(getattr(item.config.option, 'reruns', 0) or 0)
+    """Skip raw collect on intermediate ``pytest-rerunfailures`` / flaky attempts."""
+    reruns = _effective_reruns(item)
     if reruns <= 0:
         return True
     execution_count = int(getattr(item, 'execution_count', 1) or 1)

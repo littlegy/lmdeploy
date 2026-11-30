@@ -34,6 +34,7 @@ _REPO_ROOT = _AUTOTEST_ROOT.parent
 # Matches historical daily/pr restful ``-n 20``; override via env.
 INTERFACE_SUITE_WORKERS_ENV = 'INTERFACE_SUITE_WORKERS'
 _DEFAULT_SUITE_WORKERS = 20
+_DEFAULT_INTERFACE_SUITE_RERUNS = 2
 
 
 def _suite_workers() -> int:
@@ -133,7 +134,7 @@ def _pytest_cmd(
     env: dict[str, str],
     n_workers: int,
     log_path: str,
-    reruns: int = 5,
+    reruns: int = _DEFAULT_INTERFACE_SUITE_RERUNS,
 ) -> int:
     """Run a nested pytest against one interface suite file."""
     cmd = [
@@ -345,7 +346,7 @@ def _run_interface_suites(
             env=env,
             n_workers=suite_n,
             log_path=log_path,
-            reruns=5,
+            reruns=_DEFAULT_INTERFACE_SUITE_RERUNS,
         )
         if rc != 0:
             tail = _read_log_tail(log_path)
