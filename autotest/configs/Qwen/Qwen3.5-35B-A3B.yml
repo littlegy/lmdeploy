@@ -42,8 +42,6 @@ a100:
       - abort
       extra:
         enable-abort-handling: true
-    - suites:
-      - sleep
     turbomind:
     - suites:
       - base
@@ -76,7 +74,6 @@ a100:
   engine_config:
     tp: 2
     extra:
-      reasoning-parser: default
       speculative-algorithm: qwen3_5_mtp
       speculative-num-draft-tokens: 4
       max-batch-size: 256
@@ -142,8 +139,6 @@ h:
       - abort
       extra:
         enable-abort-handling: true
-    - suites:
-      - sleep
     turbomind:
     - suites:
       - base

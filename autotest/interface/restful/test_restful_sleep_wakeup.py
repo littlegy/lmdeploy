@@ -7,6 +7,7 @@ import requests
 import torch
 from utils.config_utils import get_sleep_wakeup_model_list
 from utils.constant import BACKEND_LIST, BASE_URL
+from utils.gateway_compat import chat_thinking_off_extra_body
 from utils.pytest_failure_raw_logs import append_restful_raw_http
 from utils.restful_return_check import (
     assert_chat_completions_batch_return,
@@ -157,12 +158,13 @@ def _ensure_awake(max_attempts: int = 8) -> None:
 
 
 def _chat_completion_collect(client, model_name: str, **kwargs) -> dict:
-    extra = {}
+    # Level2 baselines compare ``message.content``; Qwen3.5 must not burn
+    # ``max_tokens`` in thinking-only output.
+    extra = dict(chat_thinking_off_extra_body())
     if 'top_k' in kwargs:
         extra['top_k'] = kwargs.pop('top_k')
     create_kw = dict(model=model_name, stream=False, **kwargs)
-    if extra:
-        create_kw['extra_body'] = extra
+    create_kw['extra_body'] = extra
     chat_url = f'{BASE_URL}/v1/chat/completions'
     out = client.chat.completions.create(**create_kw).model_dump()
     append_restful_raw_http(

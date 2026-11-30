@@ -43,8 +43,6 @@ h:
       - abort
       extra:
         enable-abort-handling: true
-    - suites:
-      - sleep
     turbomind:
     - suites:
       - base
@@ -66,3 +64,26 @@ h:
   quantization:
     turbomind:
     - awq
+- model_type:
+  - chat
+  - vl
+  engine_config:
+    tp: 4
+    extra:
+      speculative-algorithm: qwen3_5_mtp
+      speculative-num-draft-tokens: 4
+      max-batch-size: 256
+  backends:
+  - name: pytorch
+    communicators:
+    - nccl
+  test_coverage:
+  - func
+  interface:
+    pytorch:
+    - suites:
+      - abort
+      extra:
+        enable-abort-handling: true
+    - suites:
+      - sleep
