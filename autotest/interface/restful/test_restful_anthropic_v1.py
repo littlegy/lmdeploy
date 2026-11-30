@@ -32,7 +32,7 @@ from utils.constant import (
     REPETITION_PENALTY_ABOVE_ONE,
     THINKING_MAX_COMPLETION_TOKENS,
 )
-from utils.gateway_compat import engine_top_k_fields
+from utils.gateway_compat import engine_top_k_fields, skip_if_autotest_tool_call_parser_enabled
 from utils.mm_restful import is_mm_tool_call_capable, skip_unless_vlm_model
 from utils.restful_return_check import (
     assert_usage_prefix_cache,
@@ -1288,6 +1288,7 @@ class TestRestfulAnthropicV1:
     def test_messages_rejects_tools_without_tool_call_parser(self, backend, model_case):
         """Anthropic interface suites start api_server *without* ``--tool-call-
         parser``; ``tools`` must yield 400."""
+        skip_if_autotest_tool_call_parser_enabled()
 
         resp = requests.post(
             _MESSAGES_URL,
@@ -1307,6 +1308,7 @@ class TestRestfulAnthropicV1:
             self, backend, model_case):
         """``tool_choice`` with ``tools`` is blocked without ``--tool-call-
         parser`` on the anthropic dedicated server."""
+        skip_if_autotest_tool_call_parser_enabled()
 
         resp = requests.post(
             _MESSAGES_URL,

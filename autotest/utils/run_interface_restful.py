@@ -230,6 +230,8 @@ def _run_interface_suites(
     phase_extra = run_config.get('extra_params') or {}
     if phase_extra.get('logprobs-mode') is not None:
         env['AUTOTEST_LOGPROBS_ENABLED'] = '1'
+    if phase_extra.get('tool-call-parser'):
+        env['AUTOTEST_TOOL_CALL_PARSER_ENABLED'] = '1'
 
     k_expr = _pytest_k_expr(model, backend)
     failures: list[str] = []

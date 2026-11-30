@@ -21,6 +21,7 @@ from utils.gateway_compat import (
     chat_max_output_kwargs,
     chat_protocol_probe_create_kwargs,
     chat_repetition_above_one_extra_body,
+    chat_response_format_max_tokens,
     chat_thinking_off_extra_body,
     engine_top_k_extra_body,
 )
@@ -834,7 +835,7 @@ class TestRestfulOpenAI:
         assert_chat_completions_batch_return(outputs.model_dump(), model_name)
 
     def test_response_format_json_object(self, backend, model_case, openai_client_and_model):
-        del backend, model_case
+        del backend
         client, model_name = openai_client_and_model
         try:
             completion = client.chat.completions.create(
@@ -849,7 +850,7 @@ class TestRestfulOpenAI:
                 response_format={'type': 'json_object'},
                 temperature=0,
                 extra_body=chat_thinking_off_extra_body(),
-                **chat_max_output_kwargs(512),
+                **chat_max_output_kwargs(chat_response_format_max_tokens(model_case)),
             )
         except (BadRequestError, APIStatusError) as exc:
             pytest.skip(f'server rejected response_format: {exc}')
@@ -861,7 +862,7 @@ class TestRestfulOpenAI:
             'json_object 须含 city', choice.message.content[:200])
 
     def test_response_format_json_schema_strict(self, backend, model_case, openai_client_and_model):
-        del backend, model_case
+        del backend
         client, model_name = openai_client_and_model
         try:
             completion = client.chat.completions.create(
@@ -880,7 +881,7 @@ class TestRestfulOpenAI:
                 },
                 temperature=0,
                 extra_body=chat_thinking_off_extra_body(),
-                **chat_max_output_kwargs(512),
+                **chat_max_output_kwargs(chat_response_format_max_tokens(model_case)),
             )
         except (BadRequestError, APIStatusError) as exc:
             pytest.skip(f'server rejected response_format: {exc}')

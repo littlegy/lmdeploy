@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 
@@ -25,6 +26,31 @@ def chat_sampling_extra_body(base: dict[str, Any] | None = None, /, **fields: An
 def chat_max_output_kwargs(limit: int, *, base_url: str | None = None) -> dict[str, int]:
     del base_url
     return {'max_tokens': limit}
+
+
+def autotest_tool_call_parser_enabled() -> bool:
+    """True when nested interface suite runs against a server started with
+    ``tool-call-parser`` (see
+    :func:`run_interface_restful._run_interface_suites`)."""
+    return os.environ.get('AUTOTEST_TOOL_CALL_PARSER_ENABLED', '').strip() == '1'
+
+
+def skip_if_autotest_tool_call_parser_enabled() -> None:
+    """Skip negative tests that require *no* ``--tool-call-parser`` on the
+    server."""
+    import pytest
+
+    if autotest_tool_call_parser_enabled():
+        pytest.skip(
+            'combined interface phase starts api_server with --tool-call-parser')
+
+
+def chat_response_format_max_tokens(model_case: str, *, default: int = 512, vl: int = 2048) -> int:
+    """VL families often need a larger completion budget for
+    ``response_format`` JSON."""
+    from utils.mm_restful import is_mm_tool_call_capable
+
+    return vl if is_mm_tool_call_capable(model_case) else default
 
 
 def chat_invalid_max_output_fields() -> list[tuple[dict[str, int], str]]:
