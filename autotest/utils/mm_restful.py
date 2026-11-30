@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import mimetypes
 import os
+from urllib.parse import urlparse
 
 import pytest
 
@@ -64,6 +65,30 @@ def require_mm_image_url(config, filename: str = MM_TEST_IMAGE_TIGER) -> str:
     return image_url
 
 
+def responses_api_accepts_image_url(url: str) -> bool:
+    """True if url passes lmdeploy Responses ``input_image`` ingress checks."""
+    parsed = urlparse(url)
+    if parsed.scheme in ('http', 'https') and parsed.netloc:
+        return True
+    if parsed.scheme == 'data' and parsed.path.startswith('image/'):
+        return True
+    return False
+
+
+def responses_api_image_url(url: str) -> str:
+    """Map Chat-style local paths to ``data:`` URLs for ``/v1/responses``."""
+    if responses_api_accepts_image_url(url):
+        return url
+    if os.path.isfile(url):
+        return mm_file_to_data_url(url)
+    return url
+
+
+def require_mm_image_data_url(config, filename: str = MM_TEST_IMAGE_TIGER) -> str:
+    """Responses ``input_image`` URL from ``resource_path`` or pytest.skip."""
+    return responses_api_image_url(require_mm_image_url(config, filename))
+
+
 def mm_file_to_data_url(path: str, *, mime: str | None = None) -> str:
     """Encode a local media file as a ``data:<mime>;base64,...`` URL."""
     if mime is None:
@@ -102,7 +127,7 @@ def chat_content_parts_to_responses_parts(parts: list[dict]) -> list[dict]:
                 url = None
             if not isinstance(url, str) or not url.strip():
                 raise ValueError(f'missing image url in chat content part {part!r}')
-            out.append({'type': 'input_image', 'image_url': url})
+            out.append({'type': 'input_image', 'image_url': responses_api_image_url(url)})
         else:
             raise ValueError(f'unsupported chat content part for Responses: {pt!r}')
     return out

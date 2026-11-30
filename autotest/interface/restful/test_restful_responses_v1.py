@@ -24,7 +24,7 @@ from utils.gateway_compat import (
 )
 from utils.mm_restful import (
     is_mm_tool_call_capable,
-    require_mm_image_url,
+    require_mm_image_data_url,
     responses_user_image_input,
     skip_unless_vlm_model,
 )
@@ -416,7 +416,7 @@ class TestRestfulResponsesMultimodal:
         del backend
         skip_unless_vlm_model(model_case)
         _, model_name = openai_client_and_model
-        image_url = require_mm_image_url(config)
+        image_url = require_mm_image_data_url(config)
         resp = _post_responses_json({
             'model': model_name,
             'input': responses_user_image_input(
@@ -426,8 +426,6 @@ class TestRestfulResponsesMultimodal:
             'max_output_tokens': VISION_SMOKE_MIN_COMPLETION_TOKENS,
             'temperature': 0.01,
         }, timeout=180)
-        if resp.status_code == 400:
-            pytest.skip(f'Responses input_image with file url not supported: {resp.text[:400]}')
         assert resp.status_code == 200, fail_msg('Responses 多模应成功', resp.text[:800])
         body = wire_checked_response_json(resp)
         text = responses_output_text(body, require_nonempty=True)
@@ -437,7 +435,7 @@ class TestRestfulResponsesMultimodal:
         del backend
         skip_unless_vlm_model(model_case)
         _, model_name = openai_client_and_model
-        image_url = require_mm_image_url(config)
+        image_url = require_mm_image_data_url(config)
         events = post_responses_stream_events(
             model_name,
             {
