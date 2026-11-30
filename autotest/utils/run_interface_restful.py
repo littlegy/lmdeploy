@@ -435,7 +435,7 @@ def run_interface_restful_ray_distributed_test(config, run_config, manager) -> N
                             f'suites={phase_cfg.get("interface_suites")} ==='
                         )
                         accumulated.extend(
-                            f'{header}\n{block}' for block in phase_failures,
+                            [f'{header}\n{block}' for block in phase_failures],
                         )
                         raw_dirs.append(raw_dir)
                 finally:
@@ -534,7 +534,7 @@ def run_interface_restful_proxy_distributed_test(config, run_config, manager) ->
                         f'suites={phase_cfg.get("interface_suites")} ==='
                     )
                     accumulated.extend(
-                        f'{header}\n{block}' for block in phase_failures,
+                        [f'{header}\n{block}' for block in phase_failures],
                     )
                     raw_dirs.append(raw_dir)
                 Path(flag_path).touch()
