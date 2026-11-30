@@ -16,6 +16,7 @@ a100:
     - nccl
   test_coverage:
   - func
+  - prefix_cache
   interface:
     pytorch:
     - suites:
@@ -27,6 +28,7 @@ a100:
       - reasoning
       extra:
         logprobs-mode: raw_logprobs
+        enable-prefix-caching: true
         enable-return-routed-experts: true
         tool-call-parser: qwen3coder
         reasoning-parser: default
@@ -34,6 +36,7 @@ a100:
       - anthropic
       extra:
         logprobs-mode: raw_logprobs
+        enable-prefix-caching: true
         enable-return-routed-experts: true
     - suites:
       - abort
@@ -50,12 +53,14 @@ a100:
       - reasoning
       extra:
         logprobs-mode: raw_logprobs
+        enable-prefix-caching: true
         tool-call-parser: qwen3coder
         reasoning-parser: default
     - suites:
       - anthropic
       extra:
         logprobs-mode: raw_logprobs
+        enable-prefix-caching: true
     - suites:
       - abort
       extra:
@@ -111,6 +116,7 @@ h:
   - longtext_evaluate
   - mllm_evaluate
   - quantization
+  - prefix_cache
   interface:
     pytorch:
     - suites:
@@ -122,6 +128,7 @@ h:
       - reasoning
       extra:
         logprobs-mode: raw_logprobs
+        enable-prefix-caching: true
         enable-return-routed-experts: true
         tool-call-parser: qwen3coder
         reasoning-parser: default
@@ -129,6 +136,7 @@ h:
       - anthropic
       extra:
         logprobs-mode: raw_logprobs
+        enable-prefix-caching: true
         enable-return-routed-experts: true
     - suites:
       - abort
@@ -145,12 +153,14 @@ h:
       - reasoning
       extra:
         logprobs-mode: raw_logprobs
+        enable-prefix-caching: true
         tool-call-parser: qwen3coder
         reasoning-parser: default
     - suites:
       - anthropic
       extra:
         logprobs-mode: raw_logprobs
+        enable-prefix-caching: true
     - suites:
       - abort
       extra:
