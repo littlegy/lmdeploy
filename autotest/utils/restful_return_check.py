@@ -16,6 +16,7 @@ from utils.config_utils import (
 )
 from utils.constant import BASE_URL, VISION_SMOKE_MIN_COMPLETION_TOKENS
 from utils.gateway_compat import chat_protocol_probe_create_kwargs
+from utils.pytest_failure_raw_logs import append_restful_raw_http
 from utils.toolkit import _load_tokenizer_cached, encode_text
 
 # Preprocess rejects oversize input with this OpenAI error substring.
@@ -229,6 +230,13 @@ def post_openai_json(
         timeout=timeout,
         **request_kwargs,
     )
+    append_restful_raw_http(
+        'POST',
+        url,
+        request_json=body,
+        response_status=resp.status_code,
+        response_text=resp.text,
+    )
     resp.raise_for_status()
     return wire_checked_response_json(resp)
 
@@ -267,6 +275,41 @@ def collect_openai_sse_data_chunks(response) -> list[dict]:
     return [item for _, item in iter_openai_sse_data_json(response)]
 
 
+def _parse_openai_sse_wire_lines(raw_lines: list[str | None]) -> list[dict]:
+    """Parse chat/completions ``data:`` SSE lines already read from the wire."""
+    chunks: list[dict] = []
+    for line in raw_lines:
+        if not line or not line.startswith('data: '):
+            continue
+        data = line[6:]
+        if data == '[DONE]':
+            break
+        try:
+            item = json.loads(data)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(item, dict):
+            chunks.append(item)
+    return chunks
+
+
+def _parse_responses_sse_wire_lines(raw_lines: list[str | None]) -> list[dict]:
+    events: list[dict] = []
+    for line in raw_lines:
+        if not line or not line.startswith('data:'):
+            continue
+        data_str = line[len('data:'):].strip()
+        if not data_str:
+            continue
+        try:
+            item = json.loads(data_str)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(item, dict):
+            events.append(item)
+    return events
+
+
 def post_chat_completions_stream_chunks(
     model_name: str,
     payload: dict,
@@ -280,8 +323,16 @@ def post_chat_completions_stream_chunks(
     body['model'] = model_name
     body['stream'] = True
     resp = requests.post(url, json=body, headers=gateway_auth_headers(), stream=True, timeout=600)
+    raw_lines = list(resp.iter_lines(decode_unicode=True))
+    append_restful_raw_http(
+        'POST',
+        url,
+        request_json=body,
+        response_status=resp.status_code,
+        stream_lines=[ln or '' for ln in raw_lines],
+    )
     resp.raise_for_status()
-    chunks = collect_openai_sse_data_chunks(resp)
+    chunks = _parse_openai_sse_wire_lines(raw_lines)
     return chat_stream_payload_chunks(chunks) if choices_only else chunks
 
 
@@ -293,8 +344,16 @@ def post_completions_stream_chunks(model_name: str, payload: dict) -> list[dict]
     body['model'] = model_name
     body['stream'] = True
     resp = requests.post(url, json=body, headers=gateway_auth_headers(), stream=True, timeout=600)
+    raw_lines = list(resp.iter_lines(decode_unicode=True))
+    append_restful_raw_http(
+        'POST',
+        url,
+        request_json=body,
+        response_status=resp.status_code,
+        stream_lines=[ln or '' for ln in raw_lines],
+    )
     resp.raise_for_status()
-    return completion_stream_payload_chunks(collect_openai_sse_data_chunks(resp))
+    return completion_stream_payload_chunks(_parse_openai_sse_wire_lines(raw_lines))
 
 
 def iter_responses_sse_event_json(response) -> Iterator[dict]:
@@ -323,8 +382,16 @@ def post_responses_stream_events(model_name: str, payload: dict) -> list[dict]:
     body['model'] = model_name
     body['stream'] = True
     resp = requests.post(url, json=body, headers=gateway_auth_headers(), stream=True, timeout=600)
+    raw_lines = [ln or '' for ln in resp.iter_lines(decode_unicode=True)]
+    append_restful_raw_http(
+        'POST',
+        url,
+        request_json=body,
+        response_status=resp.status_code,
+        stream_lines=raw_lines,
+    )
     resp.raise_for_status()
-    return list(iter_responses_sse_event_json(resp))
+    return _parse_responses_sse_wire_lines(raw_lines)
 
 # Upper bound for "large but valid" payload tests (CI scale, not full context).
 CI_LARGE_PAYLOAD_TOKEN_CAP = 32_000

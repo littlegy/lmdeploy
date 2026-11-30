@@ -16,6 +16,7 @@ from utils.mm_restful import (
     resolve_mm_resource_path,
     skip_unless_vlm_model,
 )
+from utils.pytest_failure_raw_logs import register_raw_log
 from utils.tool_reasoning_definitions import (
     CONCURRENT_WEATHER_TOOL,
     DEFAULT_TOOL_CALL_CONCURRENCY,
@@ -193,6 +194,7 @@ class _ToolCallTestBase:
     def _setup_logging(self, request, config, backend, model_case):
         """Create the log directory and compute the log-file path."""
         self._log_file = setup_log_file(config, request.node.name, 'tool_calls')
+        register_raw_log(request, self._log_file)
         self._config = config
         self._backend = backend
         self._model_case = model_case

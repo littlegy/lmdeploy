@@ -4,6 +4,7 @@ import pytest
 from utils.config_utils import get_tool_reasoning_model_list
 from utils.constant import BACKEND_LIST, THINKING_MAX_COMPLETION_TOKENS
 
+from utils.pytest_failure_raw_logs import register_raw_log
 from utils.tool_reasoning_definitions import (  # isort: skip
     THINK_END_TOKEN,
     THINK_START_TOKEN,
@@ -130,6 +131,7 @@ class _ReasoningTestBase:
     def _setup_logging(self, request, config, backend, model_case):
         """Create the log directory and compute the log-file path."""
         self._log_file = setup_log_file(config, request.node.name, 'reasoning')
+        register_raw_log(request, self._log_file)
         self._model_case = model_case
         self._client, self._model_name = make_logged_client(self._log_file)
         self._tokenizer_path = resolve_tokenizer_model_path(config, model_case)

@@ -1,6 +1,8 @@
 import os
 
 import pytest
+
+pytest_plugins = ['utils.pytest_failure_raw_logs']
 import yaml
 from utils.ascend_multinode_utils import bootstrap_ascend_session_env
 from utils.config_utils import get_config

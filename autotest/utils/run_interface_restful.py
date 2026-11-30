@@ -19,6 +19,11 @@ from utils.config_utils import (
 )
 from utils.constant import DEFAULT_PORT, PROXY_PORT
 from utils.proxy_distributed_utils import ApiServerPerTest, is_port_open
+from utils.pytest_failure_raw_logs import (
+    AUTOTEST_FAILURE_RAW_LOG_DIR_ENV,
+    failure_raw_bundle_path,
+    interface_failure_bundle_id,
+)
 from utils.ray_distributed_utils import ray_worker_node_wait
 from utils.run_restful_chat import start_openai_service, terminate_restful_api
 
@@ -158,13 +163,38 @@ def _pytest_cmd(
     return int(completed.returncode)
 
 
+def _assert_accumulated_interface_failures(
+        run_config: dict,
+        port: int,
+        failures: list[str],
+        raw_dirs: list[str],
+) -> None:
+    if not failures:
+        return
+    backend = run_config['backend']
+    model = run_config['model']
+    raw_hint = ''
+    if raw_dirs:
+        unique_dirs = list(dict.fromkeys(raw_dirs))
+        raw_hint = (
+            '\nFailed case raw logs:\n'
+            + '\n'.join(f'  {path}' for path in unique_dirs)
+            + '\n'
+        )
+    raise AssertionError(
+        f'interface restful failures for {backend} {model} port={port}:'
+        f'{raw_hint}\n'
+        + '\n\n'.join(failures),
+    )
+
+
 def _run_interface_suites(
     config,
     run_config,
     port: int,
     *,
     via_proxy: bool = False,
-) -> None:
+) -> tuple[list[str], str]:
     """Execute configured interface protocol suites against ``port``.
 
     ``via_proxy=True`` skips suites/cases that return large token-id /
@@ -189,6 +219,11 @@ def _run_interface_suites(
     log_dir = config.get('log_path') or str(_AUTOTEST_ROOT)
     timestamp = time.strftime('%Y%m%d_%H%M%S')
     case_str = get_case_str_by_config(run_config)
+    failure_raw_dir = failure_raw_bundle_path(
+        log_dir,
+        interface_failure_bundle_id(case_str, port, timestamp),
+    )
+    os.makedirs(failure_raw_dir, exist_ok=True)
 
     if via_proxy and 'generate' in case_info:
         case_info = [c for c in case_info if c != 'generate']
@@ -232,6 +267,7 @@ def _run_interface_suites(
         env['AUTOTEST_LOGPROBS_ENABLED'] = '1'
     if phase_extra.get('tool-call-parser'):
         env['AUTOTEST_TOOL_CALL_PARSER_ENABLED'] = '1'
+    env[AUTOTEST_FAILURE_RAW_LOG_DIR_ENV] = failure_raw_dir
 
     k_expr = _pytest_k_expr(model, backend)
     failures: list[str] = []
@@ -317,15 +353,22 @@ def _run_interface_suites(
                 f'--- nested suite failed: {case_name} exit={rc} log={log_path} ---\n{tail}\n',
                 flush=True,
             )
+            print(
+                f'failed case raw logs (HTTP/SSE per test): {failure_raw_dir}',
+                flush=True,
+            )
             failures.append(
                 f'{case_name} (exit={rc}, log={log_path})\n'
                 f'----- {case_name} log tail -----\n{tail}'
             )
 
-    assert not failures, (
-        f'interface restful failures for {backend} {model} port={port}:\n'
-        + '\n\n'.join(failures)
-    )
+    if failures:
+        print(
+            f'interface phase nested failures: {len(failures)} suite(s); '
+            f'raw logs under {failure_raw_dir}',
+            flush=True,
+        )
+    return failures, failure_raw_dir
 
 
 def run_interface_restful_test(config, run_config, worker_id) -> None:
@@ -335,6 +378,8 @@ def run_interface_restful_test(config, run_config, worker_id) -> None:
     Each yaml ``{suites, extra}`` profile is one phase (own ``extra_params``).
     """
     port = DEFAULT_PORT + get_workerid(worker_id)
+    accumulated: list[str] = []
+    raw_dirs: list[str] = []
     for phase_idx, phase_cfg in enumerate(_phase_run_configs(run_config)):
         print(
             f'interface phase {phase_idx}: suites={phase_cfg.get("interface_suites")} '
@@ -345,10 +390,18 @@ def run_interface_restful_test(config, run_config, worker_id) -> None:
         pid, content = start_openai_service(config, phase_cfg, worker_id)
         try:
             assert pid > 0, f'Failed to start RESTful API server (phase {phase_idx}): {content}'
-            _run_interface_suites(config, phase_cfg, port)
+            phase_failures, raw_dir = _run_interface_suites(config, phase_cfg, port)
+            if phase_failures:
+                header = (
+                    f'=== phase {phase_idx} '
+                    f'suites={phase_cfg.get("interface_suites")} ==='
+                )
+                accumulated.extend(f'{header}\n{block}' for block in phase_failures)
+                raw_dirs.append(raw_dir)
         finally:
             if pid > 0:
                 terminate_restful_api(worker_id)
+    _assert_accumulated_interface_failures(run_config, port, accumulated, raw_dirs)
 
 
 def run_interface_restful_ray_distributed_test(config, run_config, manager) -> None:
@@ -361,6 +414,8 @@ def run_interface_restful_ray_distributed_test(config, run_config, manager) -> N
     phases = _phase_run_configs(run_config)
 
     if manager.is_master:
+        accumulated: list[str] = []
+        raw_dirs: list[str] = []
         try:
             for phase_idx, phase_cfg in enumerate(phases):
                 print(
@@ -371,9 +426,21 @@ def run_interface_restful_ray_distributed_test(config, run_config, manager) -> N
                 )
                 manager.start_lmdeploy_api_server(config=config, run_config=phase_cfg)
                 try:
-                    _run_interface_suites(config, phase_cfg, PROXY_PORT)
+                    phase_failures, raw_dir = _run_interface_suites(
+                        config, phase_cfg, PROXY_PORT,
+                    )
+                    if phase_failures:
+                        header = (
+                            f'=== phase {phase_idx} '
+                            f'suites={phase_cfg.get("interface_suites")} ==='
+                        )
+                        accumulated.extend(
+                            f'{header}\n{block}' for block in phase_failures,
+                        )
+                        raw_dirs.append(raw_dir)
                 finally:
                     manager.cleanup(force=False)
+            _assert_accumulated_interface_failures(run_config, PROXY_PORT, accumulated, raw_dirs)
         finally:
             manager.cleanup(force=False)
     else:
@@ -435,6 +502,8 @@ def run_interface_restful_proxy_distributed_test(config, run_config, manager) ->
     """
     assert manager is not None, 'Manager instance must be provided'
     phases = _phase_run_configs(run_config)
+    accumulated: list[str] = []
+    raw_dirs: list[str] = []
 
     for phase_idx, phase_cfg in enumerate(phases):
         if manager.is_master:
@@ -456,9 +525,18 @@ def run_interface_restful_proxy_distributed_test(config, run_config, manager) ->
         try:
             if manager.is_master:
                 api_server.wait_until_ready()
-                _run_interface_suites(
+                phase_failures, raw_dir = _run_interface_suites(
                     config, phase_cfg, PROXY_PORT, via_proxy=True,
                 )
+                if phase_failures:
+                    header = (
+                        f'=== phase {phase_idx} '
+                        f'suites={phase_cfg.get("interface_suites")} ==='
+                    )
+                    accumulated.extend(
+                        f'{header}\n{block}' for block in phase_failures,
+                    )
+                    raw_dirs.append(raw_dir)
                 Path(flag_path).touch()
             else:
                 print(
@@ -472,3 +550,6 @@ def run_interface_restful_proxy_distributed_test(config, run_config, manager) ->
             api_server.cleanup()
             if manager.is_master:
                 time.sleep(1)
+
+    if manager.is_master:
+        _assert_accumulated_interface_failures(run_config, PROXY_PORT, accumulated, raw_dirs)

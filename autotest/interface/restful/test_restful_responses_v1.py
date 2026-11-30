@@ -28,6 +28,7 @@ from utils.mm_restful import (
     responses_user_image_input,
     skip_unless_vlm_model,
 )
+from utils.pytest_failure_raw_logs import append_restful_raw_http
 from utils.restful_return_check import (
     assert_responses_batch_return,
     assert_responses_error,
@@ -72,13 +73,32 @@ def _post_responses_json(body: dict, *, stream: bool = False, timeout: int = 30)
     payload = dict(body)
     if stream:
         payload['stream'] = True
-    return requests.post(
+    resp = requests.post(
         _RESPONSES_URL,
         headers=gateway_auth_headers(),
         json=payload,
         stream=stream,
         timeout=timeout,
     )
+    if stream:
+        raw_lines = [ln or '' for ln in resp.iter_lines(decode_unicode=True)]
+        append_restful_raw_http(
+            'POST',
+            _RESPONSES_URL,
+            request_json=payload,
+            response_status=resp.status_code,
+            stream_lines=raw_lines,
+        )
+        resp._content = '\n'.join(raw_lines).encode('utf-8')
+    else:
+        append_restful_raw_http(
+            'POST',
+            _RESPONSES_URL,
+            request_json=payload,
+            response_status=resp.status_code,
+            response_text=resp.text,
+        )
+    return resp
 
 
 @pytest.fixture(scope='class')
