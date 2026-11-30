@@ -1,3 +1,4 @@
+import json
 import time
 from pathlib import Path
 
@@ -6,6 +7,7 @@ import requests
 import torch
 from utils.config_utils import get_sleep_wakeup_model_list
 from utils.constant import BACKEND_LIST, BASE_URL
+from utils.pytest_failure_raw_logs import append_restful_raw_http
 from utils.restful_return_check import (
     assert_chat_completions_batch_return,
     get_client_and_model,
@@ -31,48 +33,90 @@ def _assert_status_200(resp: requests.Response) -> None:
     assert resp.status_code == 200, f'status={resp.status_code} body={resp.text!r}'
 
 
+def _log_raw_http(
+        method: str,
+        url: str,
+        resp: requests.Response,
+        *,
+        request_json: dict | None = None,
+        response_text: str | None = None,
+) -> None:
+    append_restful_raw_http(
+        method,
+        url,
+        request_json=request_json,
+        response_status=resp.status_code,
+        response_text=response_text if response_text is not None else resp.text,
+    )
+
+
 def _post_sleep(*, level: int | None = None) -> requests.Response:
     url = f'{BASE_URL}/sleep'
     if level is not None:
         url = f'{url}?level={level}'
-    return requests.post(url, headers=JSON_HEADERS, json={}, timeout=_REQUEST_TIMEOUT)
+    resp = requests.post(url, headers=JSON_HEADERS, json={}, timeout=_REQUEST_TIMEOUT)
+    _log_raw_http('POST', url, resp, request_json={})
+    return resp
 
 
 def _post_sleep_level2() -> requests.Response:
-    return requests.post(
-        f'{BASE_URL}/sleep',
+    url = f'{BASE_URL}/sleep'
+    resp = requests.post(
+        url,
         headers=JSON_HEADERS,
         json={},
         params=[('tags', 'weights'), ('tags', 'kv_cache'), ('level', 2)],
         timeout=_REQUEST_TIMEOUT,
     )
+    _log_raw_http(
+        'POST',
+        f'{url}?tags=weights&tags=kv_cache&level=2',
+        resp,
+        request_json={},
+    )
+    return resp
 
 
 def _post_sleep_query_raw(query: str) -> requests.Response:
     q = query.lstrip('?')
     url = f'{BASE_URL}/sleep?{q}' if q else f'{BASE_URL}/sleep'
-    return requests.post(url, headers=JSON_HEADERS, json={}, timeout=_REQUEST_TIMEOUT)
+    resp = requests.post(url, headers=JSON_HEADERS, json={}, timeout=_REQUEST_TIMEOUT)
+    _log_raw_http('POST', url, resp, request_json={})
+    return resp
 
 
 def _post_wakeup(*, tags: list[str] | None = None) -> requests.Response:
+    url = f'{BASE_URL}/wakeup'
     params = [('tags', t) for t in tags] if tags else None
-    return requests.post(
-        f'{BASE_URL}/wakeup',
+    resp = requests.post(
+        url,
         headers=JSON_HEADERS,
         json={},
         params=params,
         timeout=_REQUEST_TIMEOUT,
     )
+    _log_raw_http('POST', url, resp, request_json={})
+    return resp
 
 
 def _post_update_weights_from_hf_dir(model_dir: Path) -> None:
     def _emit(serialized_data: object, finished: bool) -> None:
         data = level2_update_weights_request_dict(serialized_data, finished)
+        url = f'{BASE_URL}/update_weights'
         r = requests.post(
-            f'{BASE_URL}/update_weights',
+            url,
             headers=JSON_HEADERS,
             json=data,
             timeout=_UPDATE_WEIGHTS_TIMEOUT,
+        )
+        _log_raw_http(
+            'POST',
+            url,
+            r,
+            request_json={
+                'finished': finished,
+                'serialized_named_tensors': '<omitted binary payload>',
+            },
         )
         _assert_status_200(r)
 
@@ -94,7 +138,9 @@ def _level2_reload_hf_weights(backend: str, config: dict, model_case: str) -> No
 
 
 def _fetch_is_sleeping() -> bool:
-    r = requests.get(f'{BASE_URL}/is_sleeping', timeout=30)
+    url = f'{BASE_URL}/is_sleeping'
+    r = requests.get(url, timeout=30)
+    _log_raw_http('GET', url, r)
     _assert_status_200(r)
     return bool(r.json().get('is_sleeping'))
 
@@ -117,7 +163,16 @@ def _chat_completion_collect(client, model_name: str, **kwargs) -> dict:
     create_kw = dict(model=model_name, stream=False, **kwargs)
     if extra:
         create_kw['extra_body'] = extra
-    return client.chat.completions.create(**create_kw).model_dump()
+    chat_url = f'{BASE_URL}/v1/chat/completions'
+    out = client.chat.completions.create(**create_kw).model_dump()
+    append_restful_raw_http(
+        'POST',
+        chat_url,
+        request_json=create_kw,
+        response_status=200,
+        response_text=json.dumps(out, ensure_ascii=False),
+    )
+    return out
 
 
 def _assert_level2_greedy_baseline_stable(client, model_name: str, *, label: str) -> dict:
@@ -280,13 +335,15 @@ class TestRestfulSleepWakeup:
             _assert_status_200(_post_sleep(level=1))
             assert _fetch_is_sleeping() is True
 
+            url = f'{BASE_URL}/wakeup'
             r = requests.post(
-                f'{BASE_URL}/wakeup',
+                url,
                 headers=JSON_HEADERS,
                 json={},
                 params=[('tags', '')],
                 timeout=_REQUEST_TIMEOUT,
             )
+            _log_raw_http('POST', f'{url}?tags=', r, request_json={})
             _assert_status_200(r)
             assert _fetch_is_sleeping() is True
 
