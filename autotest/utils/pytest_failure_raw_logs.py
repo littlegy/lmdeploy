@@ -14,9 +14,8 @@ Failure bundle (only failed cases):
   ``{log_path}/raw_failed/session_{YYYYMMDD_HHMMSS}/``
       standalone ``pytest autotest/interface/restful/...``
 
-Inside a bundle:
-  ``{category}_{safe_nodeid}_{gwN}.raw.log`` — raw wire copy
-  ``{safe_nodeid}_{gwN}.failure.txt`` — assertion / longrepr
+Inside a bundle (one file per failed case):
+  ``{safe_nodeid}_{gwN}.failed.log`` — assertion + inlined raw HTTP/SSE sections
   ``index.txt`` — append-only failure index
 """
 
@@ -26,7 +25,6 @@ import contextvars
 import json
 import os
 import re
-import shutil
 import time
 import pytest
 
@@ -89,7 +87,14 @@ def register_raw_log(request: pytest.FixtureRequest, path: str | None) -> None:
     """Register an on-disk raw log for this test node (tool_calls SSE, etc.)."""
     if not path:
         return
-    request.node.user_properties.append((_RAW_LOG_USER_PROP, path))
+    node = request.node
+    # Reruns create a new scratch file each attempt; keep only the latest path.
+    node.user_properties[:] = [
+        (key, value)
+        for key, value in node.user_properties
+        if key != _RAW_LOG_USER_PROP
+    ]
+    node.user_properties.append((_RAW_LOG_USER_PROP, path))
 
 
 def _safe_nodeid(nodeid: str) -> str:
@@ -147,17 +152,36 @@ def append_restful_raw_http(
 
 
 def _collect_raw_paths(item: pytest.Item) -> list[str]:
-    paths: list[str] = []
-    seen: set[str] = set()
+    """Latest scratch file per category (protocol_http vs tool_calls, etc.)."""
+    newest_by_cat: dict[str, str] = {}
     for key, value in item.user_properties:
         if key != _RAW_LOG_USER_PROP or not value:
             continue
         path = str(value)
-        if path in seen or not os.path.isfile(path):
+        if not os.path.isfile(path):
             continue
-        seen.add(path)
-        paths.append(path)
-    return paths
+        category = _scratch_category_from_path(path)
+        previous = newest_by_cat.get(category)
+        if previous is None or os.path.getmtime(path) >= os.path.getmtime(previous):
+            newest_by_cat[category] = path
+    return list(newest_by_cat.values())
+
+
+def _read_scratch_file(path: str) -> str:
+    try:
+        with open(path, encoding='utf-8', errors='replace') as scratch:
+            return scratch.read()
+    except OSError as exc:
+        return f'(could not read {path}: {exc})\n'
+
+
+def _is_final_failed_attempt(item: pytest.Item) -> bool:
+    """Skip raw collect on intermediate ``pytest-rerunfailures`` attempts."""
+    reruns = int(getattr(item.config.option, 'reruns', 0) or 0)
+    if reruns <= 0:
+        return True
+    execution_count = int(getattr(item, 'execution_count', 1) or 1)
+    return execution_count > reruns
 
 
 def _copy_to_collect_dir(item: pytest.Item, rep: pytest.TestReport) -> list[str]:
@@ -167,47 +191,63 @@ def _copy_to_collect_dir(item: pytest.Item, rep: pytest.TestReport) -> list[str]
     os.makedirs(dest_dir, exist_ok=True)
     worker = os.environ.get('PYTEST_XDIST_WORKER', 'master')
     base = _safe_nodeid(item.nodeid)
-    copied: list[str] = []
-    raw_paths = _collect_raw_paths(item)
-    for idx, src in enumerate(raw_paths):
-        category = _scratch_category_from_path(src)
-        suffix = f'_{idx}' if len(raw_paths) > 1 else ''
-        dest = os.path.join(dest_dir, f'{category}_{base}_{worker}{suffix}.raw.log')
-        try:
-            shutil.copy2(src, dest)
-            copied.append(dest)
-        except OSError as exc:
-            print(f'warning: could not copy raw log {src} -> {dest}: {exc}', flush=True)
-    report_path = os.path.join(dest_dir, f'{base}_{worker}.failure.txt')
+    bundle_path = os.path.join(dest_dir, f'{base}_{worker}.failed.log')
+    raw_paths = sorted(
+        _collect_raw_paths(item),
+        key=_scratch_category_from_path,
+    )
+    lines = [
+        '===== test failure =====',
+        f'nodeid={item.nodeid}',
+        f'worker={worker}',
+        f'outcome={rep.outcome}',
+        f'timestamp={time.strftime("%Y-%m-%d %H:%M:%S")}',
+        '',
+        '===== assertion =====',
+    ]
+    if rep.longrepr:
+        lines.append(str(rep.longrepr))
+    else:
+        lines.append('(no longrepr)')
+    lines.append('')
+    if raw_paths:
+        for src in raw_paths:
+            category = _scratch_category_from_path(src)
+            lines.extend([
+                f'===== raw {category} =====',
+                f'source={src}',
+                '',
+                _read_scratch_file(src).rstrip(),
+                '',
+            ])
+    else:
+        lines.extend([
+            '===== raw HTTP/SSE =====',
+            '(no scratch log registered for this test)',
+            '',
+        ])
     try:
-        with open(report_path, 'w', encoding='utf-8') as report_file:
-            report_file.write(f'nodeid={item.nodeid}\n')
-            report_file.write(f'outcome={rep.outcome}\n')
-            if rep.longrepr:
-                report_file.write(str(rep.longrepr))
-            report_file.write('\n')
-            if copied:
-                report_file.write('\nraw_logs:\n')
-                for path in copied:
-                    report_file.write(f'  {path}\n')
-        copied.append(report_path)
-    except OSError:
-        pass
+        with open(bundle_path, 'w', encoding='utf-8') as bundle_file:
+            bundle_file.write('\n'.join(lines))
+            if not lines[-1].endswith('\n'):
+                bundle_file.write('\n')
+    except OSError as exc:
+        print(f'warning: could not write {bundle_path}: {exc}', flush=True)
+        return []
     index_path = os.path.join(dest_dir, 'index.txt')
     try:
         with open(index_path, 'a', encoding='utf-8') as index_file:
             index_file.write(
-                f'{time.strftime("%Y-%m-%d %H:%M:%S")}\t{worker}\t{item.nodeid}\n',
+                f'{time.strftime("%Y-%m-%d %H:%M:%S")}\t{worker}\t'
+                f'{item.nodeid}\t{bundle_path}\n',
             )
     except OSError:
         pass
-    if copied:
-        print(
-            f'failed case raw log collected under {dest_dir} '
-            f'({base}_{worker}.raw.log)',
-            flush=True,
-        )
-    return copied
+    print(
+        f'failed case bundle log: {bundle_path}',
+        flush=True,
+    )
+    return [bundle_path]
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -215,5 +255,7 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):
     outcome = yield
     rep = outcome.get_result()
     if rep.when != 'call' or not rep.failed:
+        return
+    if not _is_final_failed_attempt(item):
         return
     _copy_to_collect_dir(item, rep)
